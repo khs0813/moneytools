@@ -17,7 +17,8 @@ const APP_NAME = process.env.APP_NAME || '머니계산기';
 const APP_DESC = process.env.APP_DESCRIPTION || '실수령액, 대출이자, 퇴직금, 배당금, 환율, 전기요금, 자동차 유지비, 생활비 계산기와 금융·세금 가이드를 한 곳에서 확인하세요.';
 const APP_CONTACT_EMAIL = process.env.APP_CONTACT_EMAIL || 'moneyfinancecalculator@gmail.com';
 const GOOGLE_SITE_VERIFICATION = process.env.GOOGLE_SITE_VERIFICATION || '';
-const STATIC_VERSION = '20261227a';
+const TOSS_MINIAPP_URL = process.env.TOSS_MINIAPP_URL || 'https://tossminiapp.com/s/Dmf8fSv5';
+const STATIC_VERSION = '20261227b';
 
 // 페이지별 개별 OG 이미지 매핑 (GlobalModelAdvice.java 기준)
 const PAGE_OG_IMAGES = {
@@ -978,6 +979,13 @@ export async function buildSite({ outDir = path.join(ROOT_DIR, 'dist'), aitMode 
     // PageHero 치환
     html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+pageHero\('([^']+)'[^)]*\)\}"\s*>[\s\S]*?<\/div>/g, (m, title) => renderPageHero(page, title));
     html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+pageHero\([^)]*\)\}"\s*>[\s\S]*?<\/div>/g, renderPageHero(page));
+
+    // 토스에서 열기 CTA: 앱인토스 내부(aitMode)에서는 숨김, 웹에서는 TOSS_MINIAPP_URL 반영
+    if (aitMode) {
+      html = html.replace(/<div class="toss-open-cta">[\s\S]*?<\/div>/g, '');
+    } else if (TOSS_MINIAPP_URL !== 'https://tossminiapp.com/s/Dmf8fSv5') {
+      html = html.replace(/href="https:\/\/tossminiapp\.com\/s\/Dmf8fSv5"/g, `href="${TOSS_MINIAPP_URL}"`);
+    }
 
     // 잔여 광고/쿠팡 태그 완전 제거
     html = html.replace(/<div\s+th:replace="~\{fragments\/coupang\s+::\s+banner\}"\s*>[\s\S]*?<\/div>/g, '');

@@ -74,6 +74,9 @@
                     <div><span>손익분기 예상일</span><strong th:text="${result.breakEvenDate != null ? #temporals.format(result.breakEvenDate, 'yyyy-MM-dd') : '회수 어려움'}">2026-01-01</strong></div>
                 </div>
                 <button class="ghost-button" type="button" data-copy-result>결과 복사</button>
+                <div class="toss-open-cta">
+                    <a class="toss-open-button" href="https://tossminiapp.com/s/Dmf8fSv5" rel="noopener noreferrer" data-toss-open="result_copy">토스에서 머니계산기 열기</a>
+                </div>
             </section>
             <div th:replace="~{fragments/components :: calculatorSideNote}"></div>
             
