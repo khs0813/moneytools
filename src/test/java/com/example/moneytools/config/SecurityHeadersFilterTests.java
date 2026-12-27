@@ -21,7 +21,7 @@ class SecurityHeadersFilterTests {
 
         assertThat(response.getHeader("Content-Security-Policy-Report-Only"))
                 .contains("default-src 'self'")
-                .contains("https://ads-partners.coupang.com")
+                .doesNotContain("https://ads-partners.coupang.com")
                 .contains("style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net");
         assertThat(response.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
         assertThat(response.getHeader("X-Frame-Options")).isEqualTo("DENY");

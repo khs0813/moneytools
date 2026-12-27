@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  calculateSalary,
+  calculateLoan,
+  calculateElectricityBill,
+  calculateAirConditionerCost
+} from '../src/main/resources/static/js/calc-engine.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,24 +17,23 @@ const APP_NAME = process.env.APP_NAME || '머니계산기';
 const APP_DESC = process.env.APP_DESCRIPTION || '실수령액, 대출이자, 퇴직금, 배당금, 환율, 전기요금, 자동차 유지비, 생활비 계산기와 금융·세금 가이드를 한 곳에서 확인하세요.';
 const APP_CONTACT_EMAIL = process.env.APP_CONTACT_EMAIL || 'moneyfinancecalculator@gmail.com';
 const GOOGLE_SITE_VERIFICATION = process.env.GOOGLE_SITE_VERIFICATION || '';
-const STATIC_VERSION = '20260919b';
+const STATIC_VERSION = '20261227a';
 
 // 페이지별 개별 OG 이미지 매핑 (GlobalModelAdvice.java 기준)
 const PAGE_OG_IMAGES = {
   '/electricity-bill-calculator': { path: '/og/electricity-bill-calculator.png', alt: '가정용 전기요금과 누진구간 계산 안내' },
-  '/loan-interest-calculator':    { path: '/og/loan-interest-calculator.png',    alt: '원리금균등 원금균등 월상환액 비교 안내' },
-  '/annual-salary-net-calculator':{ path: '/og/annual-salary-net-calculator.png',alt: '2026 연봉 실수령액과 공제액 계산 안내' },
+  '/loan-interest-calculator': { path: '/og/loan-interest-calculator.png', alt: '원리금균등 원금균등 월상환액 비교 안내' },
+  '/annual-salary-net-calculator': { path: '/og/annual-salary-net-calculator.png', alt: '2026 연봉 실수령액과 공제액 계산 안내' },
   '/air-conditioner-electricity-calculator': { path: '/og/air-conditioner-electricity-calculator.png', alt: '하루 8시간 에어컨 예상 전기세 계산 안내' },
   '/domestic-stock-tax-calculator': { path: '/og/domestic-stock-tax-calculator.png', alt: '국내주식 매도세금과 증권거래세 계산 안내' },
-  '/stock-average-calculator':    { path: '/og/stock-average-calculator.png',    alt: '추가매수 후 주식 평균단가 계산 안내' }
+  '/stock-average-calculator': { path: '/og/stock-average-calculator.png', alt: '추가매수 후 주식 평균단가 계산 안내' }
 };
 
-// 계산기 페이지 키 목록 (SitePages.java의 calculator() = inNav && !isGuide && !isInfo)
 const CALCULATOR_KEYS = new Set([
-  'dividend','fair-value','loan','stock-average','loan-refinance','mortgage',
-  'annual-salary-net','salary','severance','annual-leave','exchange',
-  'electricity-bill','air-conditioner-cost','car-maintenance','monthly-budget',
-  'stock-tax','domestic-stock-tax','overseas-tax'
+  'dividend', 'fair-value', 'loan', 'stock-average', 'loan-refinance', 'mortgage',
+  'annual-salary-net', 'salary', 'severance', 'annual-leave', 'exchange',
+  'electricity-bill', 'air-conditioner-cost', 'car-maintenance', 'monthly-budget',
+  'stock-tax', 'domestic-stock-tax', 'overseas-tax'
 ]);
 
 const pagesDataRaw = fs.readFileSync(path.join(__dirname, 'page-data.json'), 'utf8');
@@ -62,7 +67,6 @@ const NAVIGATION_PAGES = NAVIGATION_KEYS.map((k) => ALL_PAGES.find((p) => p.key 
 const GUIDE_PAGES = ALL_PAGES.filter((p) => p.key.startsWith('guide-'));
 const CALCULATOR_PAGES = NAVIGATION_PAGES.filter((p) => !['home', 'guide', 'privacy', 'contact'].includes(p.key));
 
-// 템플릿 매핑
 const TEMPLATE_MAP = {
   'home': 'index.html',
   'guide': 'guide.html',
@@ -110,7 +114,293 @@ const TEMPLATE_MAP = {
   'guide-per-limit': 'guide-per-fair-value-limit.html'
 };
 
-// eyebrow 텍스트 결정
+// 각 계산기 DTO 기본값 (Java *Request.java 기준)
+const FORM_DEFAULTS = {
+  'dividend': {
+    values: { shares: '100', dividendPerShare: '500', taxRate: '15.4' },
+    selects: { period: 'QUARTERLY' },
+    checked: ['taxApplied']
+  },
+  'stock-average': {
+    values: { currentShares: '100', currentAveragePrice: '50,000', additionalShares: '50', additionalPrice: '40,000' }
+  },
+  'fair-value': {
+    values: { eps: '5,000', targetPer: '12', growthRate: '5', discountRate: '8', safetyMargin: '20' }
+  },
+  'loan': {
+    values: { principal: '100,000,000', annualRate: '4.5', years: '20' },
+    selects: { repaymentType: 'EQUAL_PAYMENT' }
+  },
+  'loan-refinance': {
+    values: {
+      currentBalance: '200,000,000',
+      currentAnnualRate: '5',
+      currentRemainingYears: '20',
+      newAnnualRate: '4',
+      newYears: '20',
+      prepaymentPenaltyRate: '1',
+      additionalCost: '500,000'
+    },
+    selects: { repaymentType: 'EQUAL_PAYMENT' },
+    optional: ['prepaymentPenaltyRate', 'additionalCost']
+  },
+  'mortgage': {
+    values: {
+      housePrice: '600,000,000',
+      cashOnHand: '200,000,000',
+      expectedLoanAmount: '400,000,000',
+      annualRate: '4',
+      years: '30',
+      ltvRatio: '70',
+      annualIncome: '80,000,000',
+      existingMonthlyDebtPayment: '0'
+    },
+    selects: { repaymentType: 'EQUAL_PAYMENT' },
+    optional: ['cashOnHand', 'existingMonthlyDebtPayment']
+  },
+  'salary': {
+    values: { amount: '3,500,000', taxFreeAmount: '200,000', dependents: '1', children: '0' },
+    selects: { incomeType: 'MONTHLY' },
+    checked: ['applyInsurance'],
+    optional: ['taxFreeAmount', 'children']
+  },
+  'severance': {
+    values: {
+      totalWageForLastThreeMonths: '10,500,000',
+      annualBonus: '0',
+      annualLeaveAllowance: '0',
+      ordinaryDailyWage: '0'
+    },
+    optional: ['annualBonus', 'annualLeaveAllowance', 'ordinaryDailyWage']
+  },
+  'annual-leave': {
+    values: { unusedLeaveDays: '5', dailyOrdinaryWage: '120,000' }
+  },
+  'exchange': {
+    values: { amount: '1,000', exchangeRate: '1,350', targetExchangeRate: '1,350', feeRate: '1' },
+    selects: { fromCurrency: 'USD', toCurrency: 'KRW' },
+    optional: ['targetExchangeRate', 'feeRate']
+  },
+  'electricity-bill': {
+    values: { usageKwh: '350', previousUsageKwh: '300' },
+    selects: { season: 'NORMAL' },
+    optional: ['previousUsageKwh']
+  },
+  'air-conditioner-cost': {
+    values: {
+      powerWatts: '1,800',
+      hoursPerDay: '8',
+      loadFactor: '1',
+      daysPerMonth: '30',
+      electricityRatePerKwh: '160',
+      standbyWatts: '7.5',
+      householdUsageKwh: '250'
+    },
+    selects: { season: 'SUMMER' },
+    optional: ['standbyWatts', 'householdUsageKwh']
+  },
+  'car-maintenance': {
+    values: {
+      monthlyDistanceKm: '1,000',
+      fuelEfficiencyKmPerLiter: '12',
+      fuelPricePerLiter: '1,700',
+      parkingFeeMonthly: '100,000',
+      insuranceAnnual: '900,000',
+      taxAnnual: '300,000',
+      maintenanceAnnual: '600,000',
+      tollMonthly: '50,000',
+      installmentMonthly: '0'
+    },
+    optional: ['parkingFeeMonthly', 'insuranceAnnual', 'taxAnnual', 'maintenanceAnnual', 'tollMonthly', 'installmentMonthly']
+  },
+  'monthly-budget': {
+    values: {
+      monthlyIncome: '3,500,000',
+      housing: '900,000',
+      food: '600,000',
+      transport: '200,000',
+      communication: '100,000',
+      insurance: '150,000',
+      education: '0',
+      subscriptions: '50,000',
+      leisure: '300,000',
+      savingsGoal: '700,000',
+      other: '200,000'
+    },
+    optional: ['housing', 'food', 'transport', 'communication', 'insurance', 'education', 'subscriptions', 'leisure', 'savingsGoal', 'other']
+  },
+  'overseas-tax': {
+    values: {
+      buyAmountForeign: '10,000',
+      buyExchangeRate: '1,350',
+      sellAmountForeign: '13,000',
+      sellExchangeRate: '1,350',
+      dividendForeign: '300',
+      dividendExchangeRate: '1,350',
+      feeKrw: '50,000',
+      basicDeductionKrw: '2,500,000',
+      capitalGainsTaxRate: '22',
+      dividendTaxRate: '15.4'
+    },
+    checked: ['applyBasicDeduction'],
+    optional: ['dividendForeign', 'dividendExchangeRate', 'feeKrw', 'basicDeductionKrw']
+  }
+};
+
+function formatWon(val) {
+  return `${Math.round(val).toLocaleString('ko-KR')}원`;
+}
+
+function formatNum(val, decimals = 0) {
+  return Number(val).toLocaleString('ko-KR', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals
+  });
+}
+
+function labelWon(value) {
+  if (value >= 100_000_000 && value % 100_000_000 === 0) return `${value / 100_000_000}억원`;
+  if (value >= 10_000_000 && value % 10_000_000 === 0) return `${value / 10_000_000},000만원`;
+  return `${value.toLocaleString('ko-KR')}원`;
+}
+
+function renderAnnualSalaryExampleRows() {
+  const salaries = [30_000_000, 40_000_000, 50_000_000, 60_000_000, 70_000_000, 80_000_000, 100_000_000];
+  return salaries.map((annualSalary) => {
+    const r = calculateSalary({
+      incomeType: 'ANNUAL',
+      amount: annualSalary,
+      taxFreeAmount: 200_000,
+      dependents: 1,
+      children: 0,
+      applyInsurance: true
+    });
+    const ins = r.nationalPension + r.healthInsurance + r.longTermCareInsurance + r.employmentInsurance;
+    const tax = r.incomeTax + r.localIncomeTax;
+    return `<tr>
+      <td>${labelWon(annualSalary)}</td>
+      <td>${formatWon(r.grossMonthly)}</td>
+      <td>${formatWon(ins)}</td>
+      <td>${formatWon(tax)}</td>
+      <td>${formatWon(r.netMonthly)}</td>
+      <td>${formatWon(r.netAnnual)}</td>
+    </tr>`;
+  }).join('\n');
+}
+
+function renderLoanComparisonRows() {
+  const methods = [
+    { type: 'EQUAL_PAYMENT', label: '원리금균등', bullet: false },
+    { type: 'EQUAL_PRINCIPAL', label: '원금균등', bullet: false },
+    { type: 'BULLET', label: '만기일시상환', bullet: true }
+  ];
+  return methods.map((m) => {
+    const r = calculateLoan({ principal: 100_000_000, annualRate: 4.5, years: 20, repaymentType: m.type });
+    const avgLabel = m.bullet ? '전체 기간 산술평균(만기 원금 포함)' : '평균 월 납입액';
+    const lastLabel = m.bullet ? '만기월 총 납입액' : '마지막 달 납입액';
+    return `<tr>
+      <td>${m.label}</td>
+      <td>${formatWon(r.firstMonthlyPayment)}</td>
+      <td><span class="field-help">${avgLabel}</span><strong>${formatWon(r.averageMonthlyPayment)}</strong></td>
+      <td><span class="field-help">${lastLabel}</span><strong>${formatWon(r.lastMonthlyPayment)}</strong></td>
+      <td>${formatWon(r.totalInterest)}</td>
+      <td>${formatWon(r.totalPayment)}</td>
+    </tr>`;
+  }).join('\n');
+}
+
+function renderElectricityExampleRows() {
+  const usages = [100, 200, 300, 400, 500];
+  return usages.map((kwh) => {
+    const normalBill = calculateElectricityBill({ usageKwh: kwh, season: 'NORMAL' }).totalBill;
+    const summerBill = calculateElectricityBill({ usageKwh: kwh, season: 'SUMMER' }).totalBill;
+    const diff = summerBill - normalBill;
+    return `<tr>
+      <td>${kwh}kWh</td>
+      <td>${formatWon(normalBill)}</td>
+      <td>${formatWon(summerBill)}</td>
+      <td>${diff >= 0 ? '+' : ''}${formatWon(diff)}</td>
+    </tr>`;
+  }).join('\n');
+}
+
+function renderAirConditionerExampleRows() {
+  const presets = [
+    { label: '벽걸이형 인버터 예시(부하율 0.6)', powerWatts: 900, hoursPerDay: 8, loadFactor: 0.6 },
+    { label: '스탠드형 정속형 예시(부하율 1.0)', powerWatts: 1800, hoursPerDay: 8, loadFactor: 1.0 },
+    { label: '시스템 에어컨 예시(부하율 0.7)', powerWatts: 2500, hoursPerDay: 8, loadFactor: 0.7 },
+    { label: '스탠드형 하루 4시간', powerWatts: 1800, hoursPerDay: 4, loadFactor: 1.0 },
+    { label: '스탠드형 하루 12시간', powerWatts: 1800, hoursPerDay: 12, loadFactor: 1.0 }
+  ];
+  return presets.map((p) => {
+    const r = calculateAirConditionerCost({
+      powerWatts: p.powerWatts,
+      hoursPerDay: p.hoursPerDay,
+      loadFactor: p.loadFactor,
+      daysPerMonth: 30,
+      electricityRatePerKwh: 160,
+      standbyWatts: 7.5,
+      householdUsageKwh: 250,
+      season: 'SUMMER'
+    });
+    return `<tr>
+      <td>${p.label}</td>
+      <td>${formatNum(p.powerWatts)}W</td>
+      <td>${formatNum(p.hoursPerDay, 1)}시간</td>
+      <td>${formatNum(r.totalUsageKwh, 1)}kWh</td>
+      <td>${formatWon(r.estimatedCost)}</td>
+      <td>${formatWon(r.householdIncrementalCost)}</td>
+    </tr>`;
+  }).join('\n');
+}
+
+function applyFormDefaults(html, pageKey) {
+  const cfg = FORM_DEFAULTS[pageKey];
+  if (!cfg) return html;
+  let out = html;
+
+  if (cfg.values) {
+    for (const [id, val] of Object.entries(cfg.values)) {
+      const re = new RegExp(`(<input\\b[^>]*\\bid="${id}"[^>]*?)>`, 'g');
+      out = out.replace(re, (m, before) => {
+        if (/\bvalue="/.test(before)) return m;
+        return `${before} value="${val}">`;
+      });
+    }
+  }
+
+  if (cfg.optional) {
+    for (const id of cfg.optional) {
+      const re = new RegExp(`(<input\\b[^>]*\\bid="${id}"[^>]*?)>`, 'g');
+      out = out.replace(re, (m, before) => {
+        if (/\bdata-optional="/.test(before)) return m;
+        return `${before} data-optional="true">`;
+      });
+    }
+  }
+
+  if (cfg.checked) {
+    for (const id of cfg.checked) {
+      const re = new RegExp(`(<input\\b[^>]*\\bid="${id}"[^>]*?)>`, 'g');
+      out = out.replace(re, (m, before) => {
+        if (/\bchecked\b/.test(before)) return m;
+        return `${before} checked>`;
+      });
+    }
+  }
+
+  if (cfg.selects) {
+    for (const [id, selectedVal] of Object.entries(cfg.selects)) {
+      const re = new RegExp(`(<select\\b[^>]*\\bid="${id}"[^>]*>[\\s\\S]*?<\\/select>)`, 'g');
+      out = out.replace(re, (block) =>
+        block.replace(new RegExp(`(<option\\s+value="${selectedVal}")>`), '$1 selected>')
+      );
+    }
+  }
+
+  return out;
+}
+
 function getEyebrow(key) {
   if (['salary', 'annual-salary-net'].includes(key)) return '급여·실수령액 계산';
   if (['severance', 'annual-leave'].includes(key)) return '노무·퇴직·연차 계산';
@@ -129,10 +419,8 @@ function getEyebrow(key) {
   return '이용 안내';
 }
 
-// 롱폼 콘텐츠 파싱
 const longformFile = fs.readFileSync(path.join(ROOT_DIR, 'src/main/resources/templates/fragments/longform.html'), 'utf8');
 function extractLongform(key) {
-  // th:if="${currentKey == 'annual-salary-net' or currentKey == 'salary'}" 등 매칭
   const regex = new RegExp(`<th:block th:if="\\$\\{([^}]+)\\}\\">([\\s\\S]*?)<\\/th:block>`, 'g');
   let match;
   while ((match = regex.exec(longformFile)) !== null) {
@@ -145,7 +433,6 @@ function extractLongform(key) {
   return '';
 }
 
-// JSON-LD 구조화 데이터 생성 (SeoService.java와 완전히 동일)
 function generateStructuredData(page) {
   const pageUrl = `${BASE_URL}${page.path}`;
   const siteUrl = `${BASE_URL}/`;
@@ -160,7 +447,6 @@ function generateStructuredData(page) {
 
   const graph = [];
 
-  // 1. Organization
   graph.push({
     '@type': 'Organization',
     '@id': orgId,
@@ -171,7 +457,6 @@ function generateStructuredData(page) {
     'logo': ogImageUrl
   });
 
-  // 2. WebSite
   graph.push({
     '@type': 'WebSite',
     '@id': siteId,
@@ -182,8 +467,7 @@ function generateStructuredData(page) {
     'inLanguage': 'ko-KR'
   });
 
-  // 3. WebPage
-  const webPage = {
+  graph.push({
     '@type': 'WebPage',
     '@id': pageId,
     'url': pageUrl,
@@ -195,10 +479,8 @@ function generateStructuredData(page) {
     'image': ogImageUrl,
     'primaryImageOfPage': ogImageUrl,
     'dateModified': `${page.lastModified}T12:00:00+09:00`
-  };
-  graph.push(webPage);
+  });
 
-  // 4. WebApplication (계산기 페이지만)
   if (isCalculator) {
     graph.push({
       '@type': 'WebApplication',
@@ -214,7 +496,6 @@ function generateStructuredData(page) {
     });
   }
 
-  // 5. Article (가이드 페이지만)
   if (isGuide) {
     graph.push({
       '@type': 'Article',
@@ -232,14 +513,12 @@ function generateStructuredData(page) {
     });
   }
 
-  // 6. BreadcrumbList
   const breadcrumbItems = [{ '@type': 'ListItem', 'position': 1, 'name': '홈', 'item': siteUrl }];
   if (!isHome) {
     breadcrumbItems.push({ '@type': 'ListItem', 'position': 2, 'name': page.label, 'item': pageUrl });
   }
   graph.push({ '@type': 'BreadcrumbList', 'itemListElement': breadcrumbItems });
 
-  // 7. FAQPage
   if (page.faqs && page.faqs.length > 0) {
     graph.push({
       '@type': 'FAQPage',
@@ -259,8 +538,7 @@ function generateStructuredData(page) {
     .replace(/&/g, '\\u0026');
 }
 
-// HTML Head 컴파일 (head.html 기준 완전 동일)
-function renderHead(page) {
+function renderHead(page, aitMode) {
   const canonicalUrl = `${BASE_URL}${page.path}`;
   const ogMeta = PAGE_OG_IMAGES[page.path];
   const ogImageUrl = ogMeta ? `${BASE_URL}${ogMeta.path}` : `${BASE_URL}/og-image.png`;
@@ -269,6 +547,20 @@ function renderHead(page) {
   const googleVerificationMeta = GOOGLE_SITE_VERIFICATION
     ? `\n    <meta name="google-site-verification" content="${GOOGLE_SITE_VERIFICATION}">`
     : '';
+
+  if (aitMode) {
+    return `<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#fbfbff">
+    <meta name="format-detection" content="telephone=no, address=no, email=no">
+    <meta name="application-name" content="${APP_NAME}">
+    <title>${page.title}</title>
+    <meta name="description" lang="ko" content="${page.description}">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/styles.css?v=${STATIC_VERSION}">
+</head>`;
+  }
 
   return `<head>
     <meta charset="UTF-8">
@@ -315,8 +607,36 @@ function renderHead(page) {
 </head>`;
 }
 
-// Nav 컴파일
-function renderNav(activeKey) {
+function renderMobileTopbar(activeKey, aitMode) {
+  if (aitMode) {
+    const quickItems = [
+      { key: 'home', path: '/', label: '홈' },
+      { key: 'annual-salary-net', path: '/annual-salary-net-calculator', label: '실수령액' },
+      { key: 'loan', path: '/loan-interest-calculator', label: '대출이자' },
+      { key: 'severance', path: '/severance-pay-calculator', label: '퇴직금' },
+      { key: 'electricity-bill', path: '/electricity-bill-calculator', label: '전기요금' },
+      { key: 'stock-tax', path: '/stock-tax-calculator', label: '주식세금' }
+    ];
+    const chips = quickItems.map((item) => {
+      const cls = activeKey === item.key ? ' class="active"' : '';
+      return `<a href="${item.path}"${cls} data-quick-chip="${item.key}">${item.label}</a>`;
+    }).join('');
+    return `<header class="ait-quickbar" aria-label="빠른 이동">
+    <nav class="ait-quickbar-links">${chips}</nav>
+    <button class="ait-menu-trigger" type="button" data-menu-toggle aria-label="전체 계산기 메뉴 열기">전체 메뉴</button>
+</header>`;
+  }
+
+  return `<header class="mobile-topbar">
+    <a class="mobile-topbar-brand" href="/" aria-label="${APP_NAME} 홈으로 이동">
+        <span class="brand-mark-sm">₩</span>
+        <strong>${APP_NAME}</strong>
+    </a>
+    <button class="mobile-topbar-menu" type="button" data-menu-toggle aria-label="메뉴 열기">메뉴</button>
+</header>`;
+}
+
+function renderNav(activeKey, aitMode) {
   const links = NAVIGATION_PAGES.map((menu) => {
     const isActive = activeKey === menu.key;
     const isUtility = menu.key === 'guide';
@@ -325,17 +645,24 @@ function renderNav(activeKey) {
       isUtility ? 'utility-start' : ''
     ].filter(Boolean).join(' ');
     const classAttr = classes ? ` class="${classes}"` : '';
-    return `<a href="${menu.path}"${classAttr}>${menu.label}</a>`;
+    return `<a href="${menu.path}" data-nav-key="${menu.key}"${classAttr}>${menu.label}</a>`;
   }).join('\n        ');
 
-  return `<aside class="sidebar" id="sidebar">
-    <a class="brand" href="/" aria-label="${APP_NAME} 홈으로 이동">
+  const headerBlock = aitMode
+    ? `<div class="drawer-header">
+        <strong>전체 계산기 목록</strong>
+        <button class="drawer-close-btn" type="button" data-menu-toggle aria-label="메뉴 닫기">닫기</button>
+    </div>`
+    : `<a class="brand" href="/" aria-label="${APP_NAME} 홈으로 이동">
         <span class="brand-mark">₩</span>
         <span>
             <strong>${APP_NAME}</strong>
             <small>생활비·금융·세금 계산 가이드</small>
         </span>
-    </a>
+    </a>`;
+
+  return `<aside class="sidebar" id="sidebar">
+    ${headerBlock}
 
     <nav class="side-nav" aria-label="계산기 메뉴">
         ${links}
@@ -348,8 +675,21 @@ function renderNav(activeKey) {
 </aside>`;
 }
 
-// Footer 컴파일
-function renderFooter() {
+function renderFooter(aitMode) {
+  const sitemapLink = aitMode ? '' : '\n        <a href="/sitemap.xml">사이트맵</a>';
+  const scriptsBlock = aitMode
+    ? `<script src="/js/calculator.js?v=${STATIC_VERSION}" defer></script>
+    <script src="/js/ait-pages.js?v=${STATIC_VERSION}" defer></script>
+    <script src="/js/ait-bridge.js?v=${STATIC_VERSION}" defer></script>`
+    : `<script src="/js/calculator.js?v=${STATIC_VERSION}" defer></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function() {
+          navigator.serviceWorker.register('/service-worker.js').catch(function() {});
+        });
+      }
+    </script>`;
+
   return `<footer class="footer">
     <div>
         <strong>${APP_NAME}</strong>
@@ -361,57 +701,31 @@ function renderFooter() {
         <a href="/privacy-policy">개인정보처리방침</a>
         <a href="/terms">이용약관</a>
         <a href="/disclaimer">면책고지</a>
-        <a href="/contact">문의하기</a>
-        <a href="/sitemap.xml">사이트맵</a>
+        <a href="/contact">문의하기</a>${sitemapLink}
     </div>
     <p class="copyright">© 2026 ${APP_NAME}. All rights reserved.</p>
-    <script src="/js/calculator.js?v=${STATIC_VERSION}" defer></script>
-    <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', function() {
-          navigator.serviceWorker.register('/service-worker.js').catch(function() {});
-        });
-      }
-    </script>
+    ${scriptsBlock}
 </footer>`;
 }
 
-// Breadcrumbs 컴파일
 function renderBreadcrumbs(page) {
-  return `<div class="breadcrumbs" aria-label="breadcrumb">
+  return `<nav class="breadcrumbs" aria-label="breadcrumb">
     <a href="/">홈</a>
     <span aria-hidden="true">/</span>
     <strong>${page.label}</strong>
-</div>`;
+</nav>`;
 }
 
-// Coupang Partners 배너 컴파일
-function renderCoupangBanner() {
-  return `<div class="coupang-banner-wrap">
-    <div class="coupang-banner-frame">
-        <script src="https://ads-partners.coupang.com/g.js"></script>
-        <script>
-            new PartnersCoupang.G({"id":1031229,"template":"carousel","trackingCode":"AF4791224","width":"100%","height":"140","tsource":""});
-        </script>
-    </div>
-    <p class="coupang-notice">이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p>
-</div>`;
-}
-
-// Page Hero 컴파일
 function renderPageHero(page, customTitle) {
   const eyebrow = getEyebrow(page.key);
   const title = customTitle || page.label;
-  const isPolicy = ['privacy', 'about', 'terms', 'disclaimer', 'contact'].includes(page.key);
-  const coupangBanner = !isPolicy ? `\n${renderCoupangBanner()}` : '';
   return `<section class="page-hero">
     <p class="eyebrow">${eyebrow}</p>
     <h1>${title}</h1>
     <p>${page.description}</p>
-</section>${coupangBanner}`;
+</section>`;
 }
 
-// Calculation Basis 박스
 function renderCalculationBasis(key) {
   let liContent = '';
   if (['salary', 'annual-salary-net', 'severance', 'annual-leave'].includes(key)) {
@@ -435,50 +749,59 @@ function renderCalculationBasis(key) {
 </section>`;
 }
 
-// Official Sources 박스
-function renderOfficialSources(key) {
-  let listItems = '';
+function renderOfficialSources(key, aitMode) {
+  let sources;
   if (['salary', 'annual-salary-net', 'guide-salary-3000', 'guide-salary-5000', 'guide-salary-100m', 'guide-monthly-salary-300'].includes(key)) {
-    listItems = `
-      <li><a href="https://www.nts.go.kr" rel="noopener noreferrer" target="_blank">국세청 근로소득·원천세 안내</a></li>
-      <li><a href="https://www.nps.or.kr" rel="noopener noreferrer" target="_blank">국민연금공단 공식 홈페이지</a></li>
-      <li><a href="https://www.nhis.or.kr" rel="noopener noreferrer" target="_blank">국민건강보험공단 공식 홈페이지</a></li>
-      <li><a href="https://www.moel.go.kr" rel="noopener noreferrer" target="_blank">고용노동부 임금·근로기준 안내</a></li>`;
+    sources = [
+      { label: '국세청 근로소득·원천세 안내', url: 'https://www.nts.go.kr', host: 'nts.go.kr' },
+      { label: '국민연금공단 공식 홈페이지', url: 'https://www.nps.or.kr', host: 'nps.or.kr' },
+      { label: '국민건강보험공단 공식 홈페이지', url: 'https://www.nhis.or.kr', host: 'nhis.or.kr' },
+      { label: '고용노동부 임금·근로기준 안내', url: 'https://www.moel.go.kr', host: 'moel.go.kr' }
+    ];
   } else if (['severance', 'annual-leave', 'guide-severance-average-wage'].includes(key)) {
-    listItems = `
-      <li><a href="https://www.moel.go.kr" rel="noopener noreferrer" target="_blank">고용노동부 퇴직금·연차휴가 안내</a></li>
-      <li><a href="https://www.nts.go.kr" rel="noopener noreferrer" target="_blank">국세청 퇴직소득 관련 안내</a></li>`;
+    sources = [
+      { label: '고용노동부 퇴직금·연차휴가 안내', url: 'https://www.moel.go.kr', host: 'moel.go.kr' },
+      { label: '국가법령정보센터 근로기준법·근로자퇴직급여보장법', url: 'https://www.law.go.kr', host: 'law.go.kr' },
+      { label: '고용보험 공식 사이트', url: 'https://www.ei.go.kr', host: 'ei.go.kr' }
+    ];
   } else if (['loan', 'loan-refinance', 'mortgage', 'guide-loan-100m-interest', 'guide-repayment-difference', 'guide-ltv-dsr'].includes(key)) {
-    listItems = `
-      <li><a href="https://www.fss.or.kr" rel="noopener noreferrer" target="_blank">금융감독원 금융소비자 정보포털</a></li>
-      <li><a href="https://www.hf.go.kr" rel="noopener noreferrer" target="_blank">한국주택금융공사 공식 홈페이지</a></li>
-      <li><a href="https://www.bok.or.kr" rel="noopener noreferrer" target="_blank">한국은행 기준금리 및 통계</a></li>`;
+    sources = [
+      { label: '금융감독원 금융소비자 정보포털', url: 'https://www.fss.or.kr', host: 'fss.or.kr' },
+      { label: '한국주택금융공사 공식 홈페이지', url: 'https://www.hf.go.kr', host: 'hf.go.kr' },
+      { label: '한국은행 기준금리 및 통계', url: 'https://www.bok.or.kr', host: 'bok.or.kr' }
+    ];
   } else if (['stock-tax', 'domestic-stock-tax', 'overseas-tax', 'dividend', 'guide-stock-tax', 'guide-overseas-stock-tax', 'guide-dividend-tax', 'guide-overseas-deduction'].includes(key)) {
-    listItems = `
-      <li><a href="https://www.nts.go.kr" rel="noopener noreferrer" target="_blank">국세청 양도소득세·금융소득 안내</a></li>
-      <li><a href="https://www.hometax.go.kr" rel="noopener noreferrer" target="_blank">국세청 홈택스 세금신고</a></li>
-      <li><a href="https://www.krx.co.kr" rel="noopener noreferrer" target="_blank">한국거래소 공시 및 시장안내</a></li>`;
+    sources = [
+      { label: '국세청 양도소득세·금융소득 안내', url: 'https://www.nts.go.kr', host: 'nts.go.kr' },
+      { label: '국세청 홈택스 세금신고', url: 'https://www.hometax.go.kr', host: 'hometax.go.kr' },
+      { label: '한국거래소 공시 및 시장안내', url: 'https://www.krx.co.kr', host: 'krx.co.kr' }
+    ];
   } else if (['electricity-bill', 'air-conditioner-cost', 'guide-electricity-tier', 'guide-aircon-8hours'].includes(key)) {
-    listItems = `
-      <li><a href="https://cyber.kepco.co.kr" rel="noopener noreferrer" target="_blank">한국전력 사이버지점 전기요금표</a></li>
-      <li><a href="https://home.kepco.co.kr" rel="noopener noreferrer" target="_blank">한국전력공사 공식 홈페이지</a></li>`;
+    sources = [
+      { label: '한국전력 전기요금표·가정용 요금 안내', url: 'https://home.kepco.co.kr', host: 'home.kepco.co.kr' },
+      { label: '한국에너지공단 에너지 절약 정보', url: 'https://www.energy.or.kr', host: 'energy.or.kr' }
+    ];
   } else {
-    listItems = `
-      <li><a href="https://www.fss.or.kr" rel="noopener noreferrer" target="_blank">금융감독원 금융소비자 정보포털</a></li>
-      <li><a href="https://www.nts.go.kr" rel="noopener noreferrer" target="_blank">국세청 공식 홈페이지</a></li>
-      <li><a href="https://www.moel.go.kr" rel="noopener noreferrer" target="_blank">고용노동부 공식 홈페이지</a></li>`;
+    sources = [
+      { label: '금융감독원 금융소비자 정보포털', url: 'https://www.fss.or.kr', host: 'fss.or.kr' },
+      { label: '국세청 공식 홈페이지', url: 'https://www.nts.go.kr', host: 'nts.go.kr' },
+      { label: '고용노동부 공식 홈페이지', url: 'https://www.moel.go.kr', host: 'moel.go.kr' }
+    ];
   }
+
+  const listItems = aitMode
+    ? sources.map((s) => `<li><span>${s.label}</span> <small class="source-host">(${s.host})</small></li>`).join('\n        ')
+    : sources.map((s) => `<li><a href="${s.url}" rel="noopener noreferrer" target="_blank">${s.label}</a></li>`).join('\n        ');
 
   return `<section class="content-card official-sources">
     <h2>공식 참고자료</h2>
-    <p>아래 링크는 계산 기준을 다시 확인할 때 참고할 수 있는 공식 기관 페이지입니다. 실제 신고, 납부, 심사, 급여 정산 전에는 반드시 최신 공지와 원문을 확인해야 합니다.</p>
+    <p>아래 공식 기관 안내를 기준으로 계산 구조를 정리했습니다. 실제 신고, 납부, 심사, 급여 정산 전에는 반드시 최신 공지와 원문을 확인해야 합니다.</p>
     <ul class="source-list">
         ${listItems}
     </ul>
 </section>`;
 }
 
-// FAQ 아코디언 컴파일
 function renderFaqList(faqs) {
   if (!faqs || faqs.length === 0) return '';
   const items = faqs.map((f) => `
@@ -495,7 +818,6 @@ function renderFaqList(faqs) {
 </section>`;
 }
 
-// 관련 계산기 링크 컴파일
 function renderRelatedLinks(currentKey) {
   const related = NAVIGATION_PAGES
     .filter((p) => p.key !== currentKey && !['home', 'guide', 'privacy', 'contact'].includes(p.key))
@@ -510,7 +832,48 @@ function renderRelatedLinks(currentKey) {
 </section>`;
 }
 
-// Side Note 컴파일
+function renderRelatedNextActions(currentKey) {
+  const map = {
+    'electricity-bill': [
+      { href: '/air-conditioner-electricity-calculator', key: 'electricity_to_aircon', title: '에어컨 전기세 따로 계산하기', desc: '냉방 사용량만 분리해 월 예상 비용을 확인합니다.' },
+      { href: '/guide/electricity-tier', key: 'electricity_to_tier_guide', title: '전기 누진구간 확인하기', desc: '사용량이 어느 구간을 넘을 때 요금이 커지는지 봅니다.' },
+      { href: '/monthly-budget-calculator', key: 'electricity_to_budget', title: '월 생활비에 전기요금 반영하기', desc: '예상 전기요금을 고정비 예산에 넣어 봅니다.' }
+    ],
+    'loan': [
+      { href: '/loan-refinance-calculator', key: 'loan_to_refinance', title: '대출 갈아타기 손익 비교', desc: '낮은 금리로 바꿀 때 비용 회수 기간을 봅니다.' },
+      { href: '/mortgage-monthly-payment-calculator', key: 'loan_to_mortgage', title: '주담대 월납입액 계산', desc: '주택 가격과 소득 대비 상환 부담률까지 확인합니다.' },
+      { href: '/guide/repayment-method-difference', key: 'loan_to_repayment_guide', title: '상환 방식 차이 확인', desc: '원리금균등·원금균등·만기일시상환 구조를 비교합니다.' }
+    ],
+    'annual-salary-net': [
+      { href: '/salary-calculator', key: 'annual_salary_to_monthly_salary', title: '월급 기준 실수령액 계산', desc: '세전 월급을 기준으로 공제액과 세후 급여를 확인합니다.' },
+      { href: '/severance-pay-calculator', key: 'annual_salary_to_severance', title: '퇴직금 계산', desc: '입사일·퇴사일과 최근 임금으로 예상 퇴직금을 봅니다.' },
+      { href: '/monthly-budget-calculator', key: 'annual_salary_to_budget', title: '월 생활비와 비교', desc: '실수령액에서 고정비와 변동비를 빼 예산을 점검합니다.' }
+    ],
+    'air-conditioner-cost': [
+      { href: '/electricity-bill-calculator', key: 'aircon_to_electricity', title: '가정 전체 전기요금 계산', desc: '전체 사용량 기준의 누진 전기요금을 다시 확인합니다.' },
+      { href: '/guide/electricity-tier', key: 'aircon_to_tier_guide', title: '전기요금 누진구간 확인', desc: '여름철과 기타 계절의 구간 차이를 읽습니다.' },
+      { href: '/guide/aircon-8hours-cost', key: 'aircon_to_8hours_guide', title: '에어컨 하루 8시간 사례 읽기', desc: '대표 소비전력과 사용시간으로 계산 흐름을 봅니다.' }
+    ],
+    'domestic-stock-tax': [
+      { href: '/overseas-stock-tax-calculator', key: 'domestic_stock_to_overseas_tax', title: '해외주식 세금 계산', desc: '양도차익과 기본공제 250만원을 함께 확인합니다.' },
+      { href: '/stock-average-calculator', key: 'domestic_stock_to_average', title: '추가매수 후 평단 계산', desc: '보유 수량과 추가 매수 조건으로 평균단가를 계산합니다.' },
+      { href: '/dividend-calculator', key: 'domestic_stock_to_dividend', title: '배당금 계산', desc: '세전·세후 배당금과 월·연 현금흐름을 봅니다.' }
+    ]
+  };
+  const items = map[currentKey];
+  if (!items) return renderRelatedLinks(currentKey);
+  const anchors = items.map((item) => `
+            <a href="${item.href}" data-event-key="${item.key}">
+                <strong>${item.title}</strong>
+                <span>${item.desc}</span>
+            </a>`).join('');
+  return `<section class="related-box related-next-actions">
+    <h2>다음에 확인할 계산기</h2>
+    <div class="related-links next-action-list">${anchors}
+    </div>
+</section>`;
+}
+
 function renderCalculatorSideNote() {
   return `<section class="content-card calculator-side-note">
     <h2>계산기 이용 시 꼭 확인하세요</h2>
@@ -525,13 +888,12 @@ function renderCalculatorSideNote() {
         </div>
         <div>
             <h3>공식 자료 검토</h3>
-            <p>계약 체결, 대출 실행, 세금 신고 전에는 반드시 하단의 공식 출처 링크와 약관, 공고문을 다시 확인하시기 바랍니다.</p>
+            <p>계약 체결, 대출 실행, 세금 신고 전에는 반드시 하단의 공식 참고자료와 약관, 공고문을 다시 확인하시기 바랍니다.</p>
         </div>
     </div>
 </section>`;
 }
 
-// Empty Result State
 function renderResultEmptyState(msg) {
   return `<section class="content-card empty-result-state">
     <h2>결과 안내</h2>
@@ -539,7 +901,6 @@ function renderResultEmptyState(msg) {
 </section>`;
 }
 
-// Disclaimer Box
 function renderDisclaimer(text) {
   return `<div class="notice-box">
     <strong>안내</strong>
@@ -547,25 +908,32 @@ function renderDisclaimer(text) {
 </div>`;
 }
 
-// 메인 빌드 함수
-export async function buildSite() {
-  const distDir = path.join(ROOT_DIR, 'dist');
-  if (fs.existsSync(distDir)) {
-    fs.rmSync(distDir, { recursive: true, force: true });
+export async function buildSite({ outDir = path.join(ROOT_DIR, 'dist'), aitMode = false } = {}) {
+  if (fs.existsSync(outDir)) {
+    fs.rmSync(outDir, { recursive: true, force: true });
   }
-  fs.mkdirSync(distDir, { recursive: true });
+  fs.mkdirSync(outDir, { recursive: true });
 
-  console.log(`[Build] Building Moneytools Static Site to ${distDir}...`);
+  console.log(`[Build] Building Moneytools (${aitMode ? 'Apps-in-Toss' : 'Web Static'}) to ${outDir}...`);
 
   // 1. 정적 에셋 복사
   const staticSrc = path.join(ROOT_DIR, 'src/main/resources/static');
   if (fs.existsSync(staticSrc)) {
-    fs.cpSync(staticSrc, distDir, { recursive: true });
+    fs.cpSync(staticSrc, outDir, { recursive: true });
+    if (aitMode) {
+      for (const removeItem of ['ads.txt', 'service-worker.js', 'site.webmanifest', 'og', 'og-image.png', 'img/coupang-partners-banner.png']) {
+        const target = path.join(outDir, removeItem);
+        if (fs.existsSync(target)) {
+          fs.rmSync(target, { recursive: true, force: true });
+        }
+      }
+    }
     console.log('[Build] Copied static assets.');
   }
 
   // 2. 템플릿 컴파일
   const templatesDir = path.join(ROOT_DIR, 'src/main/resources/templates');
+  const pagesMap = {};
 
   for (const page of ALL_PAGES) {
     const templateFileName = TEMPLATE_MAP[page.key];
@@ -585,57 +953,74 @@ export async function buildSite() {
     // Thymeleaf xmlns 제거
     html = html.replace(/<html\s+lang="ko"\s+xmlns:th="http:\/\/www\.thymeleaf\.org">/g, '<html lang="ko">');
 
+    // Body + Mobile Topbar 주입
+    if (aitMode) {
+      html = html.replace(/<body>\s*<button class="mobile-menu-button"[^>]*>[\s\S]*?<\/button>/, `<body class="ait-mode">\n${renderMobileTopbar(page.key, true)}`);
+    } else {
+      html = html.replace(/<body>\s*<button class="mobile-menu-button"[^>]*>[\s\S]*?<\/button>/, `<body>\n${renderMobileTopbar(page.key, false)}`);
+    }
+
+    // main-content에 경로 메타데이터 부여 (SPA 라우터용)
+    html = html.replace(/<main class="main-content">/, `<main class="main-content" data-page-path="${page.path}" data-page-key="${page.key}">`);
+
     // Head 치환
-    html = html.replace(/<head\s+th:replace="~\{fragments\/head\s+::\s+head\([^)]*\)\}">[\s\S]*?<\/head>/g, renderHead(page));
+    html = html.replace(/<head\s+th:replace="~\{fragments\/head\s+::\s+head\([^)]*\)\}"\s*>[\s\S]*?<\/head>/g, renderHead(page, aitMode));
 
     // Nav 치환
-    html = html.replace(/<aside\s+th:replace="~\{fragments\/nav\s+::\s+sidebar\([^)]*\)\}">[\s\S]*?<\/aside>/g, renderNav(page.key));
+    html = html.replace(/<aside\s+th:replace="~\{fragments\/nav\s+::\s+sidebar\([^)]*\)\}"\s*>[\s\S]*?<\/aside>/g, renderNav(page.key, aitMode));
 
     // Footer 치환
-    html = html.replace(/<footer\s+th:replace="~\{fragments\/footer\s+::\s+footer\}">[\s\S]*?<\/footer>/g, renderFooter());
+    html = html.replace(/<footer\s+th:replace="~\{fragments\/footer\s+::\s+footer\}"\s*>[\s\S]*?<\/footer>/g, renderFooter(aitMode));
 
     // Breadcrumbs 치환
-    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+breadcrumbs\([^)]*\)\}">[\s\S]*?<\/div>/g, renderBreadcrumbs(page));
+    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+breadcrumbs\([^)]*\)\}"\s*>[\s\S]*?<\/div>/g, renderBreadcrumbs(page));
 
     // PageHero 치환
-    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+pageHero\('([^']+)'[^)]*\)\}">[\s\S]*?<\/div>/g, (m, title) => renderPageHero(page, title));
-    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+pageHero\([^)]*\)\}">[\s\S]*?<\/div>/g, renderPageHero(page));
+    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+pageHero\('([^']+)'[^)]*\)\}"\s*>[\s\S]*?<\/div>/g, (m, title) => renderPageHero(page, title));
+    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+pageHero\([^)]*\)\}"\s*>[\s\S]*?<\/div>/g, renderPageHero(page));
 
-    // Coupang Banner 치환 (홈페이지 또는 개별 템플릿에 직접 삽입된 경우)
-    html = html.replace(/<div\s+th:replace="~\{fragments\/coupang\s+::\s+banner\}">[\s\S]*?<\/div>/g, renderCoupangBanner());
-
-    // 잔여 AdFit 태그 정제 (안전 장치)
-    html = html.replace(/<div\s+th:replace="~\{fragments\/adfit\s+::\s+slot\([^)]*\)\}">[\s\S]*?<\/div>/g, '');
+    // 잔여 광고/쿠팡 태그 완전 제거
+    html = html.replace(/<div\s+th:replace="~\{fragments\/coupang\s+::\s+banner\}"\s*>[\s\S]*?<\/div>/g, '');
+    html = html.replace(/<div\s+th:replace="~\{fragments\/adfit\s+::\s+slot\([^)]*\)\}"\s*>[\s\S]*?<\/div>/g, '');
     html = html.replace(/<section\s+class="home-hero-ad"[\s\S]*?<\/section>/g, '');
 
     // CalculationBasis 치환
-    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+calculationBasis\([^)]*\)\}">[\s\S]*?<\/div>/g, renderCalculationBasis(page.key));
+    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+calculationBasis\([^)]*\)\}"\s*>[\s\S]*?<\/div>/g, renderCalculationBasis(page.key));
 
     // OfficialSources 치환
-    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+officialSources\([^)]*\)\}">[\s\S]*?<\/div>/g, renderOfficialSources(page.key));
+    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+officialSources\([^)]*\)\}"\s*>[\s\S]*?<\/div>/g, renderOfficialSources(page.key, aitMode));
 
     // FaqList 치환
-    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+faqList\([^)]*\)\}">[\s\S]*?<\/div>/g, renderFaqList(page.faqs));
+    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+faqList\([^)]*\)\}"\s*>[\s\S]*?<\/div>/g, renderFaqList(page.faqs));
+
+    // RelatedNextActions 치환
+    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+relatedNextActions\([^)]*\)\}"\s*>[\s\S]*?<\/div>/g, renderRelatedNextActions(page.key));
 
     // RelatedLinks 치환
-    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+relatedLinks\([^)]*\)\}">[\s\S]*?<\/div>/g, renderRelatedLinks(page.key));
+    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+relatedLinks\([^)]*\)\}"\s*>[\s\S]*?<\/div>/g, renderRelatedLinks(page.key));
 
     // CalculatorSideNote 치환
-    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+calculatorSideNote\}">[\s\S]*?<\/div>/g, renderCalculatorSideNote());
+    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+calculatorSideNote\}"\s*>[\s\S]*?<\/div>/g, renderCalculatorSideNote());
 
     // ResultEmptyState 치환
-    html = html.replace(/<div[^>]*th:replace="~\{fragments\/components\s+::\s+resultEmptyState\('([^']+)'\)\}">[\s\S]*?<\/div>/g, (m, msg) => renderResultEmptyState(msg));
-    html = html.replace(/<div[^>]*th:replace="~\{fragments\/components\s+::\s+resultEmptyState\([^)]*\)\}">[\s\S]*?<\/div>/g, renderResultEmptyState());
+    html = html.replace(/<div[^>]*th:replace="~\{fragments\/components\s+::\s+resultEmptyState\('([^']+)'\)\}"\s*>[\s\S]*?<\/div>/g, (m, msg) => renderResultEmptyState(msg));
+    html = html.replace(/<div[^>]*th:replace="~\{fragments\/components\s+::\s+resultEmptyState\([^)]*\)\}"\s*>[\s\S]*?<\/div>/g, renderResultEmptyState());
 
-    // Disclaimer 치환
-    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+disclaimer\('([^']+)'\)\}">[\s\S]*?<\/div>/g, (m, text) => renderDisclaimer(text));
-    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+disclaimer\([^)]*\)\}">[\s\S]*?<\/div>/g, renderDisclaimer());
+    // Disclaimer 치환 (공백 포함 `\s*>` 대응)
+    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+disclaimer\('([^']+)'\)\}"\s*>[\s\S]*?<\/div>/g, (m, text) => renderDisclaimer(text));
+    html = html.replace(/<div\s+th:replace="~\{fragments\/components\s+::\s+disclaimer\([^)]*\)\}"\s*>[\s\S]*?<\/div>/g, renderDisclaimer());
 
     // Longform content 치환
-    html = html.replace(/<div\s+th:replace="~\{fragments\/longform\s+::\s+calculatorContent\([^)]*\)\}">[\s\S]*?<\/div>/g, extractLongform(page.key));
+    html = html.replace(/<div\s+th:replace="~\{fragments\/longform\s+::\s+calculatorContent\([^)]*\)\}"\s*>[\s\S]*?<\/div>/g, extractLongform(page.key));
 
-    // index.html 및 guide.html 내 카드 목록 렌더링
+    // index.html 특수 처리: hero-card, electricityFeatureActive, calculatorPages
     if (page.key === 'home') {
+      html = html.replace(
+        /<a class="hero-card"\s+th:href="\$\{homeHeroHref\}"\s+th:attr="aria-label=\$\{homeHeroLabel \+ '로 이동'\}">/,
+        '<a class="hero-card" href="/mortgage-monthly-payment-calculator" aria-label="주담대 월납입 계산기로 이동">'
+      );
+      html = html.replace(/<th:block\s+th:if="\$\{electricityFeatureActive\}">([\s\S]*?)<\/th:block>/g, '$1');
+      html = html.replace(/<a\s+th:unless="\$\{electricityFeatureActive\}"[^>]*>[\s\S]*?<\/a>/g, '');
       const calcCards = CALCULATOR_PAGES.map((c) => `
         <a class="calculator-card" href="${c.path}">
             <span class="card-badge">계산기</span>
@@ -646,6 +1031,7 @@ export async function buildSite() {
       html = html.replace(/<a class="calculator-card"\s+th:each="calculator : \$\{calculatorPages\}"[\s\S]*?<\/a>/g, calcCards);
     }
 
+    // guide.html 카드 목록
     if (page.key === 'guide') {
       const allGuideCards = GUIDE_PAGES.map((g) => `
         <a class="calculator-card" href="${g.path}">
@@ -657,10 +1043,68 @@ export async function buildSite() {
       html = html.replace(/<a class="calculator-card"\s+th:each="guidePage : \$\{guidePages\}"[\s\S]*?<\/a>/g, allGuideCards);
     }
 
-    // 대출 상환표 섹션에 hidden 추가 및 tbody 비우기
-    if (html.includes('id="loan-schedule"')) {
+    // contact / about / privacy / disclaimer mailto 링크 복원 + 복사 버튼
+    html = html.replace(
+      /<a class="primary-button"\s+th:href="'mailto:' \+ \$\{contactEmail\}"\s+th:text="\$\{contactEmail\}">[^<]*<\/a>/g,
+      aitMode
+        ? `<div class="hero-actions"><button class="primary-button" type="button" data-copy-email="${APP_CONTACT_EMAIL}">이메일 주소 복사 (${APP_CONTACT_EMAIL})</button></div>`
+        : `<div class="hero-actions"><a class="primary-button" href="mailto:${APP_CONTACT_EMAIL}">${APP_CONTACT_EMAIL}</a><button class="ghost-button" type="button" data-copy-email="${APP_CONTACT_EMAIL}">이메일 주소 복사</button></div>`
+    );
+    html = html.replace(
+      /<a\s+th:href="'mailto:' \+ \$\{contactEmail\}"\s+th:text="\$\{contactEmail\}">[^<]*<\/a>/g,
+      aitMode
+        ? `<strong>${APP_CONTACT_EMAIL}</strong>`
+        : `<a href="mailto:${APP_CONTACT_EMAIL}">${APP_CONTACT_EMAIL}</a>`
+    );
+
+    // 정적 예시 비교표 사전 렌더링 (0원 더미 행 제거)
+    if (page.key === 'annual-salary-net') {
+      html = html.replace(
+        /(<table[^>]*id="annual-salary-examples"[\s\S]*?<tbody>)[\s\S]*?(<\/tbody>)/,
+        `$1\n${renderAnnualSalaryExampleRows()}\n$2`
+      );
+    }
+    if (page.key === 'electricity-bill') {
+      html = html.replace(
+        /(<table[^>]*id="electricity-usage-comparison"[\s\S]*?<tbody>)[\s\S]*?(<\/tbody>)/,
+        `$1\n${renderElectricityExampleRows()}\n$2`
+      );
+    }
+    if (page.key === 'air-conditioner-cost') {
+      html = html.replace(
+        /(<table[^>]*id="air-conditioner-comparison"[\s\S]*?<tbody>)[\s\S]*?(<\/tbody>)/,
+        `$1\n${renderAirConditionerExampleRows()}\n$2`
+      );
+    }
+    if (page.key === 'loan') {
       html = html.replace(/<section class="content-card"[^>]*th:if="[^"]*result[^"]*"[^>]*>/g, '<section class="content-card" data-loan-schedule-section hidden>');
-      html = html.replace(/<tbody>[\s\S]*?<\/tbody>/g, '<tbody></tbody>');
+      // #loan-schedule의 tbody만 비우고 #loan-repayment-comparison은 사전 계산 채우기
+      html = html.replace(
+        /(<table[^>]*id="loan-schedule"[\s\S]*?<tbody>)[\s\S]*?(<\/tbody>)/,
+        '$1$2'
+      );
+      html = html.replace(
+        /(<table[^>]*id="loan-repayment-comparison"[\s\S]*?<tbody>)[\s\S]*?(<\/tbody>)/,
+        `$1\n${renderLoanComparisonRows()}\n$2`
+      );
+      if (aitMode) {
+        html = html.replace(
+          /(<button[^>]*data-download-table="loan-schedule"[^>]*>)[^<]*(<\/button>)/,
+          '$1상환표 복사$2'
+        );
+      }
+    }
+
+    // 가이드 내 외부 링크 정리 (aitMode에서는 외부 이탈 링크 대신 참고 안내 텍스트)
+    if (aitMode && page.key.startsWith('guide-')) {
+      html = html.replace(
+        /<a\s+href="(https?:\/\/[^"]+)"[^>]*>([^<]+)<\/a>/g,
+        (m, url, label) => {
+          let host = '';
+          try { host = new URL(url).hostname.replace(/^www\./, ''); } catch { host = url; }
+          return `<span class="source-pill">${label} (${host})</span>`;
+        }
+      );
     }
 
     // Spring/Thymeleaf 폼 속성 정제
@@ -671,7 +1115,10 @@ export async function buildSite() {
     html = html.replace(/th:classappend="[^"]*"/g, '');
     html = html.replace(/<span\s+class="field-error"[^>]*>[\s\S]*?<\/span>/g, '');
 
-    // 결과 패널에 hidden 속성 및 data 속성 보장
+    // DTO 기본값 주입 (th:field / th:value 정제 후 실행)
+    html = applyFormDefaults(html, page.key);
+
+    // 결과 패널에 hidden 속성 보장
     if (html.includes('class="result-panel"') && !html.includes('data-annual-salary-result-panel') && !html.includes('data-domestic-stock-tax-result-panel')) {
       html = html.replace(/th:if="[^"]*result\s*!=\s*null[^"]*"/g, '');
       html = html.replace(/<section class="result-panel"([^>]*)>/g, (m, attrs) => {
@@ -680,44 +1127,54 @@ export async function buildSite() {
       });
     }
 
+    // 반응형 테이블 래퍼 접근성 속성 보강
+    html = html.replace(/<div class="table-scroll overflow-x-auto">/g, '<div class="table-scroll overflow-x-auto" tabindex="0" role="region" aria-label="데이터 표">');
+
     // 남은 th: 문법 정리
     html = html.replace(/th:[a-zA-Z0-9_-]+="[^"]*"/g, '');
 
-    // 파일 저장
-    let outPath;
-    let cleanOutPath;
+    // AIT SPA 라우터용 페이지 본문 추출 (<main> 내부, footer 제외)
+    if (aitMode) {
+      const mainMatch = html.match(/<main class="main-content"[^>]*>([\s\S]*?)<footer class="footer">/);
+      if (mainMatch) {
+        pagesMap[page.path] = {
+          key: page.key,
+          title: page.title,
+          mainHtml: mainMatch[1].trim()
+        };
+      }
+    }
 
+    // 파일 저장
     if (page.path === '/') {
-      outPath = path.join(distDir, 'index.html');
-      fs.writeFileSync(outPath, html, 'utf8');
+      fs.writeFileSync(path.join(outDir, 'index.html'), html, 'utf8');
     } else {
       const slug = page.path.replace(/^\//, '');
-      // 1) dist/foo.html
-      outPath = path.join(distDir, `${slug}.html`);
+      const outPath = path.join(outDir, `${slug}.html`);
       fs.mkdirSync(path.dirname(outPath), { recursive: true });
       fs.writeFileSync(outPath, html, 'utf8');
 
-      // 2) dist/foo/index.html (Clean URL 완벽 호환)
-      cleanOutPath = path.join(distDir, slug, 'index.html');
+      const cleanOutPath = path.join(outDir, slug, 'index.html');
       fs.mkdirSync(path.dirname(cleanOutPath), { recursive: true });
       fs.writeFileSync(cleanOutPath, html, 'utf8');
     }
   }
 
-  // 3. 에러 페이지 복사 (404.html, 500.html)
+  // 3. 에러 페이지 복사 (404.html)
   const error404Src = path.join(templatesDir, 'error/404.html');
   if (fs.existsSync(error404Src)) {
     let e404 = fs.readFileSync(error404Src, 'utf8');
     const dummyPage = { title: '페이지를 찾을 수 없습니다 | 머니계산기', description: '요청하신 페이지가 존재하지 않거나 주소가 변경되었습니다.', path: '/404', key: '404' };
-    e404 = e404.replace(/<head\s+th:replace="[^"]*">[\s\S]*?<\/head>/g, renderHead(dummyPage));
-    e404 = e404.replace(/<aside\s+th:replace="[^"]*">[\s\S]*?<\/aside>/g, renderNav(''));
-    e404 = e404.replace(/<footer\s+th:replace="[^"]*">[\s\S]*?<\/footer>/g, renderFooter());
-    fs.writeFileSync(path.join(distDir, '404.html'), e404, 'utf8');
+    e404 = e404.replace(/<head\s+th:replace="[^"]*"\s*>[\s\S]*?<\/head>/g, renderHead(dummyPage, aitMode));
+    e404 = e404.replace(/<aside\s+th:replace="[^"]*"\s*>[\s\S]*?<\/aside>/g, renderNav('', aitMode));
+    e404 = e404.replace(/<footer\s+th:replace="[^"]*"\s*>[\s\S]*?<\/footer>/g, renderFooter(aitMode));
+    fs.writeFileSync(path.join(outDir, '404.html'), e404, 'utf8');
   }
 
-  // 4. sitemap.xml 생성
-  const sitemapPages = ALL_PAGES.filter((p) => p.inSitemap);
-  const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
+  if (!aitMode) {
+    // 4. sitemap.xml 생성
+    const sitemapPages = ALL_PAGES.filter((p) => p.inSitemap);
+    const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${sitemapPages.map((p) => `  <url>
     <loc>${BASE_URL}${p.path}</loc>
@@ -726,20 +1183,20 @@ ${sitemapPages.map((p) => `  <url>
     <priority>${p.path === '/' ? '1.0' : '0.8'}</priority>
   </url>`).join('\n')}
 </urlset>`;
-  fs.writeFileSync(path.join(distDir, 'sitemap.xml'), sitemapXml, 'utf8');
-  console.log('[Build] Generated sitemap.xml.');
+    fs.writeFileSync(path.join(outDir, 'sitemap.xml'), sitemapXml, 'utf8');
+    console.log('[Build] Generated sitemap.xml.');
 
-  // 5. robots.txt 생성
-  const robotsTxt = `User-agent: *
+    // 5. robots.txt 생성
+    const robotsTxt = `User-agent: *
 Allow: /
 
 Sitemap: ${BASE_URL}/sitemap.xml
 `;
-  fs.writeFileSync(path.join(distDir, 'robots.txt'), robotsTxt, 'utf8');
-  console.log('[Build] Generated robots.txt.');
+    fs.writeFileSync(path.join(outDir, 'robots.txt'), robotsTxt, 'utf8');
+    console.log('[Build] Generated robots.txt.');
 
-  // 6. rss.xml 생성
-  const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+    // 6. rss.xml 생성
+    const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom">
 <channel>
   <title>${APP_NAME}</title>
@@ -757,26 +1214,28 @@ ${sitemapPages.map((p) => `  <item>
   </item>`).join('\n')}
 </channel>
 </rss>`;
-  fs.writeFileSync(path.join(distDir, 'rss.xml'), rssXml, 'utf8');
-  console.log('[Build] Generated rss.xml.');
+    fs.writeFileSync(path.join(outDir, 'rss.xml'), rssXml, 'utf8');
+    console.log('[Build] Generated rss.xml.');
 
-  // 7. .well-known/assetlinks.json 생성
-  const assetlinksDir = path.join(distDir, '.well-known');
-  fs.mkdirSync(assetlinksDir, { recursive: true });
-  const assetlinksJson = [
-    {
-      relation: ['delegate_permission/common.handle_all_urls'],
-      target: {
-        namespace: 'android_app',
-        package_name: 'com.moneycalculator.app',
-        sha256_cert_fingerprints: []
+    // 7. .well-known/assetlinks.json 생성
+    const assetlinksDir = path.join(outDir, '.well-known');
+    fs.mkdirSync(assetlinksDir, { recursive: true });
+    const assetlinksJson = [
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: {
+          namespace: 'android_app',
+          package_name: 'com.moneycalculator.app',
+          sha256_cert_fingerprints: []
+        }
       }
-    }
-  ];
-  fs.writeFileSync(path.join(assetlinksDir, 'assetlinks.json'), JSON.stringify(assetlinksJson, null, 2), 'utf8');
-  console.log('[Build] Generated .well-known/assetlinks.json.');
+    ];
+    fs.writeFileSync(path.join(assetlinksDir, 'assetlinks.json'), JSON.stringify(assetlinksJson, null, 2), 'utf8');
+    console.log('[Build] Generated .well-known/assetlinks.json.');
+  }
 
   console.log(`[Build] Successfully compiled ${ALL_PAGES.length} pages!`);
+  return { pagesMap, outDir };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

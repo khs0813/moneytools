@@ -78,11 +78,13 @@ export function calculateLoan({ principal, annualRate, years, repaymentType }) {
   const totalPayment = schedule.reduce((sum, r) => sum + r.payment, 0);
   const totalInterest = schedule.reduce((sum, r) => sum + r.interestPayment, 0);
   const firstMonthlyPayment = schedule.length > 0 ? schedule[0].payment : 0.0;
+  const lastMonthlyPayment = schedule.length > 0 ? schedule[schedule.length - 1].payment : 0.0;
   const averageMonthlyPayment = months === 0 ? 0.0 : totalPayment / months;
 
   return {
     firstMonthlyPayment,
     averageMonthlyPayment,
+    lastMonthlyPayment,
     totalInterest,
     totalPayment,
     totalMonths: months,
@@ -310,49 +312,29 @@ function earnedIncomeDeduction(annualTaxableGross) {
   if (annualTaxableGross <= 15_000_000) return 3_500_000 + (annualTaxableGross - 5_000_000) * 0.4;
   if (annualTaxableGross <= 45_000_000) return 7_500_000 + (annualTaxableGross - 15_000_000) * 0.15;
   if (annualTaxableGross <= 100_000_000) return 12_000_000 + (annualTaxableGross - 45_000_000) * 0.05;
-  return 14_750_000 + (annualTaxableGross - 100_000_000) * 0.02;
+  return Math.min(20_000_000, 14_750_000 + (annualTaxableGross - 100_000_000) * 0.02);
 }
 
 function proxySpecialDeduction(annualTaxableGross, familyCount) {
-  let baseSpecialDeduction;
-  if (familyCount === 1) {
-    if (annualTaxableGross <= 30_000_000) {
-      baseSpecialDeduction = 3_100_000 + annualTaxableGross * 0.04;
-    } else if (annualTaxableGross <= 45_000_000) {
-      baseSpecialDeduction = 3_100_000 + annualTaxableGross * 0.04 - (annualTaxableGross - 30_000_000) * 0.05;
-    } else if (annualTaxableGross <= 70_000_000) {
-      baseSpecialDeduction = 3_100_000 + annualTaxableGross * 0.015;
-    } else if (annualTaxableGross <= 120_000_000) {
-      baseSpecialDeduction = 3_100_000 + annualTaxableGross * 0.005;
-    } else {
-      baseSpecialDeduction = 3_700_000;
-    }
-  } else if (familyCount === 2) {
-    if (annualTaxableGross <= 30_000_000) {
-      baseSpecialDeduction = 3_600_000 + annualTaxableGross * 0.04;
-    } else if (annualTaxableGross <= 45_000_000) {
-      baseSpecialDeduction = 3_600_000 + annualTaxableGross * 0.04 - (annualTaxableGross - 30_000_000) * 0.05;
-    } else if (annualTaxableGross <= 70_000_000) {
-      baseSpecialDeduction = 3_600_000 + annualTaxableGross * 0.02;
-    } else if (annualTaxableGross <= 120_000_000) {
-      baseSpecialDeduction = 3_600_000 + annualTaxableGross * 0.01;
-    } else {
-      baseSpecialDeduction = 4_800_000;
-    }
-  } else {
-    if (annualTaxableGross <= 30_000_000) {
-      baseSpecialDeduction = 5_000_000 + annualTaxableGross * 0.07;
-    } else if (annualTaxableGross <= 45_000_000) {
-      baseSpecialDeduction = 5_000_000 + annualTaxableGross * 0.07 - (annualTaxableGross - 30_000_000) * 0.05;
-    } else if (annualTaxableGross <= 70_000_000) {
-      baseSpecialDeduction = 5_000_000 + annualTaxableGross * 0.05;
-    } else if (annualTaxableGross <= 120_000_000) {
-      baseSpecialDeduction = 5_000_000 + annualTaxableGross * 0.03;
-    } else {
-      baseSpecialDeduction = 8_600_000;
-    }
+  const familyBucket = Math.min(familyCount, 3);
+  if (annualTaxableGross <= 30_000_000) {
+    if (familyBucket === 1) return 3_100_000 + annualTaxableGross * 0.04;
+    if (familyBucket === 2) return 3_600_000 + annualTaxableGross * 0.04;
+    return 5_000_000 + annualTaxableGross * 0.07 + Math.max(0, annualTaxableGross - 40_000_000) * 0.04;
   }
-  return Math.max(0, baseSpecialDeduction);
+  if (annualTaxableGross <= 45_000_000) {
+    if (familyBucket === 1) return 3_100_000 + annualTaxableGross * 0.04 - (annualTaxableGross - 30_000_000) * 0.05;
+    if (familyBucket === 2) return 3_600_000 + annualTaxableGross * 0.04 - (annualTaxableGross - 30_000_000) * 0.05;
+    return 5_000_000 + annualTaxableGross * 0.07 - (annualTaxableGross - 30_000_000) * 0.05;
+  }
+  if (annualTaxableGross <= 70_000_000) {
+    if (familyBucket === 1) return 3_100_000 + annualTaxableGross * 0.015;
+    if (familyBucket === 2) return 3_600_000 + annualTaxableGross * 0.02;
+    return 5_000_000 + annualTaxableGross * 0.05;
+  }
+  if (familyBucket === 1) return 3_100_000 + annualTaxableGross * 0.005;
+  if (familyBucket === 2) return 3_600_000 + annualTaxableGross * 0.01;
+  return 5_000_000 + annualTaxableGross * 0.03;
 }
 
 function progressiveIncomeTax(taxBase) {
@@ -596,8 +578,8 @@ export function calculateElectricityBill({ usageKwh, season }) {
   const fuelAdjustment = usage * 5.0;
   const subtotal = baseFee + energyCharge + climateCharge + fuelAdjustment;
   const vat = Math.round(subtotal * 0.1);
-  const fund = Math.floor(subtotal * 0.037 / 10.0) * 10.0;
-  const total = subtotal + vat + fund;
+  const fund = Math.floor((subtotal * 0.027) / 10.0) * 10.0;
+  const total = Math.floor((subtotal + vat + fund) / 10.0) * 10.0;
   const avgUnitPrice = usage > 0 ? total / usage : 0.0;
 
   return {
@@ -621,30 +603,45 @@ export function calculateAirConditionerCost({
   powerWatts,
   standbyWatts,
   hoursPerDay,
+  loadFactor = 1.0,
   daysPerMonth,
-  electricityRatePerKwh
+  electricityRatePerKwh,
+  householdUsageKwh = 250.0,
+  season = 'SUMMER'
 }) {
   const pWatts = Number(powerWatts) || 0;
   const sWatts = Number(standbyWatts) || 0;
-  const hPerDay = Number(hoursPerDay) || 0;
-  const dPerMonth = Number(daysPerMonth) || 0;
+  const hPerDay = clamp(Number(hoursPerDay) || 0, 0.0, 24.0);
+  const standbyHours = 24.0 - hPerDay;
+  const lFactor = clamp(Number(loadFactor ?? 1.0), 0.0, 1.0);
+  const dPerMonth = Math.max(0, Number(daysPerMonth) || 0);
   const rate = Number(electricityRatePerKwh) || 0;
 
-  const activeUsageKwh = (pWatts / 1000.0) * hPerDay * dPerMonth;
-  const standbyUsageKwh = (sWatts / 1000.0) * 24.0 * dPerMonth;
+  const activeUsageKwh = (pWatts / 1000.0) * hPerDay * dPerMonth * lFactor;
+  const standbyUsageKwh = (sWatts / 1000.0) * standbyHours * dPerMonth;
   const totalUsageKwh = activeUsageKwh + standbyUsageKwh;
   const estimatedCost = totalUsageKwh * rate;
   const dailyCost = dPerMonth > 0 ? estimatedCost / dPerMonth : 0;
   const totalHours = hPerDay * dPerMonth;
   const hourlyCost = totalHours > 0 ? estimatedCost / totalHours : 0;
 
+  const baseHouseholdKwh = Math.max(0, Number(householdUsageKwh) || 0);
+  const householdTotalUsageKwh = baseHouseholdKwh + totalUsageKwh;
+  const baseBill = calculateElectricityBill({ usageKwh: baseHouseholdKwh, season }).totalBill;
+  const totalBill = calculateElectricityBill({ usageKwh: householdTotalUsageKwh, season }).totalBill;
+  const householdIncrementalCost = Math.max(0, totalBill - baseBill);
+
   return {
     activeUsageKwh,
     standbyUsageKwh,
     totalUsageKwh,
     estimatedMonthlyCost: estimatedCost,
+    estimatedCost,
     dailyCost,
-    hourlyCost
+    hourlyCost,
+    householdTotalUsageKwh,
+    householdTotalBill: totalBill,
+    householdIncrementalCost
   };
 }
 

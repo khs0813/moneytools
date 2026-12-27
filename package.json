@@ -9,8 +9,11 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:ait": "node scripts/build-ait.mjs",
+    "deploy:ait": "ait deploy",
     "dev": "node scripts/dev-server.mjs",
     "preview": "node scripts/dev-server.mjs",
+    "preview:ait": "DIST_DIR=dist-ait PORT=4174 node scripts/dev-server.mjs",
     "test": "node --test tests/*.test.mjs",
     "seo:check": "node scripts/seo-check.mjs",
     "check": "npm run test && npm run build && npm run seo:check"
@@ -23,5 +26,9 @@
     "static-site",
     "render"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "@apps-in-toss/web-framework": "^3.13.0",
+    "esbuild": "^0.28.2"
+  }
 }
